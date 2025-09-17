@@ -1,18 +1,5 @@
 package folder_manager
 
-/*
- * Package requirements:
- * Store the base builds and configuration path
- * the name of the config file is always korn
- * the builds folder is always in the base folder
- * the package has to compute:
- * - config file path (base + config file name)
- * - builds folder path (base + builds folder name)
- * - the path of a individual build (base + builds folder name + build name) ! This is called during the New command
- * - the path of the init.lua file (base + builds folder name + build name + lua folder + init.lua)
- * - the path of the package file  (base + builds folder name + build name + lua folder + packages.lua)
- */
-
 import (
 	"fmt"
 	"testing"
@@ -25,99 +12,78 @@ const (
 )
 
 func TestItStoresAndReturnTheBasePath(t *testing.T) {
-	fm := NewFolderManager(wantedBasePath)
-
-	if storedPath := fm.BasePath(); storedPath != wantedBasePath {
-		t.Fail()
+	fmTest := Setup(wantedBasePath).SetBuildName(buildName)
+	if err := fmTest.AssertBasePathIs(wantedBasePath).Error(); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestItReturnsTheBuildsFolder(t *testing.T) {
-	fm := NewFolderManager(wantedBasePath)
+	fmTest := Setup(wantedBasePath).SetBuildName(buildName)
+	expected := fmt.Sprintf("%s/builds", wantedBasePath)
 
-	if buildsPath := fm.BuildsPath(); buildsPath != fmt.Sprintf("%s/builds", wantedBasePath) {
-		t.Fatalf("the builds folder %s is wrong", buildsPath)
+	if err := fmTest.AssertBuildsPathIS(expected).Error(); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestItReturnsIndividualBuildPath(t *testing.T) {
+func TestItFailsIftheBuildNameHasntBeenSet(t *testing.T) {
 	fm := NewFolderManager(wantedBasePath)
 
 	if _, err := fm.BuildPath(); err == nil {
 		t.Fatalf("FolderManager.BuildPath does not return the error %v", err)
-		t.FailNow()
 	}
+	if _, err := fm.InitFilePath(); err == nil {
+		t.Fatalf("FolderManager.BuildPath does not return the error %v", err)
+	}
+	if _, err := fm.PackageFilePath(); err == nil {
+		t.Fatalf("FolderManager.BuildPath does not return the error %v", err)
+	}
+}
 
-	fm.WithBuild(buildName)
-	if buildPath, err := fm.BuildPath(); err != nil || buildPath != fmt.Sprintf("%s/builds/%s", wantedBasePath, buildName) {
-		if err != nil {
-			t.Fatalf("FolderManager.BuildPath returns the error %v", err)
-			t.FailNow()
-		}
-		t.Fatalf("the build folder %s is not what I'm expecting", buildPath)
+func TestItReturnsIndividualBuildPath(t *testing.T) {
+	fmTest := Setup(wantedBasePath).SetBuildName(buildName)
+	expected := fmt.Sprintf("%s/builds/%s", wantedBasePath, buildName)
+	if err := fmTest.AssertIndividualBuildPathIs(expected).Error(); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestItReturnsLuaInitFileOfABuild(t *testing.T) {
-	fm := NewFolderManager(wantedBasePath)
-	fm.WithBuild(buildName)
+	fmTest := Setup(wantedBasePath).SetBuildName(buildName)
 	expected := fmt.Sprintf("%s/builds/%s/lua/init.lua", wantedBasePath, buildName)
-
-	if initFile, err := fm.InitFilePath(); initFile != expected {
-		if err != nil {
-			t.Fatalf("FolderManager.InitFilePath returns the error %v", err)
-			t.FailNow()
-		}
-		t.Fatalf("the init file path %s is not what I'm expecting: %s", initFile, expected)
+	if err := fmTest.AssertInitFilePathIs(expected).Error(); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestItReturnsLuaPackageFileOfABuild(t *testing.T) {
-	fm := NewFolderManager(wantedBasePath)
-	fm.WithBuild(buildName)
+	fmTest := Setup(wantedBasePath).SetBuildName(buildName)
 	expected := fmt.Sprintf("%s/builds/%s/lua/packages.lua", wantedBasePath, buildName)
-
-	if initFile, err := fm.PackageFilePath(); initFile != expected {
-		if err != nil {
-			t.Fatalf("FolderManager.InitFilePath returns the error %v", err)
-			t.FailNow()
-		}
-		t.Fatalf("the init file path %s is not what I'm expecting: %s", initFile, expected)
+	if err := fmTest.AssertPackageFilePathIs(expected).Error(); err != nil {
+		t.Fatal(err)
 	}
 }
 
+func TestItReturnsTheLazyFolder(t *testing.T) {
+	fmTest := Setup(wantedBasePath).SetBuildName(buildName)
+	expected := fmt.Sprintf("%s/builds/%s/lazy", wantedBasePath, buildName)
+	if err := fmTest.AssertLazyFolderPathIs(expected).Error(); err != nil {
+		t.Fatal(err)
+	}
+
+}
 func TestItHandlesCustomBaseFolder(t *testing.T) {
-	fm := NewFolderManager(customBasePath)
-	fm.WithBuild(buildName)
+	fmTest := Setup(customBasePath).SetBuildName(buildName)
 
-	if storedPath := fm.BasePath(); storedPath != customBasePath {
-		t.Fail()
-	}
-	if buildsPath := fm.BuildsPath(); buildsPath != fmt.Sprintf("%s/builds", customBasePath) {
-		t.Fatalf("the builds folder %s is wrong", buildsPath)
-	}
-	if buildPath, err := fm.BuildPath(); err != nil || buildPath != fmt.Sprintf("%s/builds/%s", customBasePath, buildName) {
-		if err != nil {
-			t.Fatalf("FolderManager.BuildPath returns the error %v", err)
-			t.FailNow()
-		}
-		t.Fatalf("the build folder %s is not what I'm expecting", buildPath)
-	}
-	expected := fmt.Sprintf("%s/builds/%s/lua/init.lua", customBasePath, buildName)
-	if initFile, err := fm.InitFilePath(); initFile != expected {
-		if err != nil {
-			t.Fatalf("FolderManager.InitFilePath returns the error %v", err)
-			t.FailNow()
-		}
-		t.Fatalf("the init file path %s is not what I'm expecting: %s", initFile, expected)
-	}
-	expected = fmt.Sprintf("%s/builds/%s/lua/packages.lua", customBasePath, buildName)
+	fmTest.AssertBasePathIs(customBasePath).
+		AssertBuildsPathIS(fmt.Sprintf("%s/builds", customBasePath)).
+		AssertIndividualBuildPathIs(fmt.Sprintf("%s/builds/%s", customBasePath, buildName)).
+		AssertInitFilePathIs(fmt.Sprintf("%s/builds/%s/lua/init.lua", customBasePath, buildName)).
+		AssertPackageFilePathIs(fmt.Sprintf("%s/builds/%s/lua/packages.lua", customBasePath, buildName)).
+		AssertLazyFolderPathIs(fmt.Sprintf("%s/builds/%s/lazy", customBasePath, buildName))
 
-	if initFile, err := fm.PackageFilePath(); initFile != expected {
-		if err != nil {
-			t.Fatalf("FolderManager.InitFilePath returns the error %v", err)
-			t.FailNow()
-		}
-		t.Fatalf("the init file path %s is not what I'm expecting: %s", initFile, expected)
+	if err := fmTest.Error(); err != nil {
+		t.Fatal(err)
 	}
 }

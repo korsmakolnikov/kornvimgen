@@ -17,8 +17,8 @@ type FolderManager struct {
 	buildName string
 }
 
-func NewFolderManager(basePath string) FolderManager {
-	return FolderManager{
+func NewFolderManager(basePath string) *FolderManager {
+	return &FolderManager{
 		basePath: basePath,
 	}
 }
@@ -68,4 +68,13 @@ func (fm *FolderManager) PackageFilePath() (string, error) {
 	}
 
 	return filepath.Join(fm.basePath, buildsFolder, fm.buildName, packageFile), nil
+}
+
+func (fm *FolderManager) LazyFolderPath() (string, error) {
+	err := fm.validate()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(fm.basePath, buildsFolder, fm.buildName, lazyFolder), nil
 }
