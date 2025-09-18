@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"os"
 	"path/filepath"
+
+	"github.com/korsmakolnikov/kornvimgen/pkg/folder_manager"
+	"github.com/korsmakolnikov/kornvimgen/pkg/io_manager"
 )
 
 //go:embed init.lua.tmpl
@@ -21,47 +23,47 @@ var templates = map[string]string{
 	"packageLuaTemplate": packageLuaTemplate,
 }
 
-// TODO rimuovi error
-func NewInit(basePath string, buildName string) Templetable {
-	name := "init.lua"
-	buildPath := filepath.Join(basePath, buildName)
-	outputPath := filepath.Join(basePath, buildName, "lua", name)
-	return &InitTemplate{
-		template:   "initLuaTemplate",
-		name:       name,
-		outPutPath: outputPath,
-		buildName:  buildName,
-		buildPath:  buildPath,
-	}
-}
-
-func NewPackage(basePath string, buildName string, configurationPlugin string) Templetable {
-	name := "packages.lua"
-	buildPath := filepath.Join(basePath, buildName)
-	outputPath := filepath.Join(basePath, buildName, "lua", name)
-	return &PackageTemplate{
-		template:            "packageLuaTemplate",
-		name:                name,
-		outPutPath:          outputPath,
-		buildPath:           buildPath,
-		configurationPlugin: configurationPlugin,
-	}
-}
-
 type Templetable interface {
 	Parse() error
+	Prepare() (io_manager.SmartIO, error)
 	Execute(file io.Writer) error
-	Prepare(UpsertableIO) error
-	ToPath() UpsertableIO
 }
 
 type InitTemplate struct {
-	template   string
-	name       string
-	outPutPath string
-	buildPath  string
-	buildName  string
-	body       *template.Template
+	template  string
+	name      string
+	ioManager io_manager.SmartIO
+	fm        *folder_manager.FolderManager
+	body      *template.Template
+}
+
+type PackageTemplate struct {
+	template            string
+	name                string
+	configurationPlugin string
+	ioManager           io_manager.SmartIO
+	fm                  *folder_manager.FolderManager
+	body                *template.Template
+}
+
+func NewInit(fm *folder_manager.FolderManager) (*InitTemplate, error) {
+	initFilePath, err := fm.InitFilePath()
+	if err != nil {
+		return nil, err
+	}
+
+	ioManager := io_manager.NewIoManager(initFilePath)
+	return &InitTemplate{
+		template:  "initLuaTemplate",
+		name:      "init.lua",
+		fm:        fm,
+		ioManager: ioManager,
+	}, nil
+}
+
+func (t *InitTemplate) WithIoManager(im io_manager.SmartIO) *InitTemplate {
+	t.ioManager = im
+	return t
 }
 
 func (t *InitTemplate) Parse() error {
@@ -78,41 +80,61 @@ func (t *InitTemplate) Parse() error {
 	return errors.New("template not present in the database")
 }
 
-func (t InitTemplate) ToPath() UpsertableIO {
-	return &UpsertableFile{path: t.outPutPath}
+func (t *InitTemplate) Prepare() (io_manager.SmartIO, error) {
+	err := t.ioManager.Touch()
+	if err != nil {
+		return nil, err
+	}
+
+	return t.ioManager, nil
 }
 
-func (t *InitTemplate) Prepare(templatePath UpsertableIO) error {
-	err := templatePath.touch()
+func (t *InitTemplate) Execute(file io.Writer) error {
+	buildPath, err := t.fm.BuildPath()
+	if err != nil {
+		return err
+	}
+	InitFilePath, err := t.fm.InitFilePath()
 	if err != nil {
 		return err
 	}
 
-	return nil
-}
-
-func (t *InitTemplate) Execute(file io.Writer) error {
 	args := struct {
 		BuildName string
 		BuildPath string
 	}{
-		BuildName: t.buildName,
-		BuildPath: t.buildPath,
+		BuildName: t.fm.BuildName(),
+		BuildPath: buildPath,
 	}
 	if err := t.body.Execute(file, args); err != nil {
-		return fmt.Errorf("Error while execution of %s file template failed: %+v", t.outPutPath, err)
+		return fmt.Errorf("Error while execution of %s file template failed: %+v", InitFilePath, err)
 	}
 	return nil
 }
 
-type PackageTemplate struct {
-	template            string
-	name                string
-	outPutPath          string
-	buildPath           string
-	buildName           string
-	configurationPlugin string
-	body                *template.Template
+func NewPackage(fm *folder_manager.FolderManager) (*PackageTemplate, error) {
+	packageFilePath, err := fm.PackageFilePath()
+	if err != nil {
+		return nil, err
+	}
+
+	upsertableFile := io_manager.NewIoManager(packageFilePath)
+	return &PackageTemplate{
+		template:  "packageLuaTemplate",
+		name:      "packages.lua",
+		fm:        fm,
+		ioManager: upsertableFile,
+	}, nil
+}
+
+func (t *PackageTemplate) WithIoManager(im io_manager.SmartIO) *PackageTemplate {
+	t.ioManager = im
+	return t
+}
+
+func (t *PackageTemplate) WithDefaultPlugin(configurationPlugin string) *PackageTemplate {
+	t.configurationPlugin = configurationPlugin
+	return t
 }
 
 func (t *PackageTemplate) Parse() error {
@@ -129,66 +151,38 @@ func (t *PackageTemplate) Parse() error {
 	return errors.New("template not present in the database")
 }
 
-func (t PackageTemplate) ToPath() UpsertableIO {
-	return &UpsertableFile{path: t.outPutPath}
+func (t *PackageTemplate) Prepare() (io_manager.SmartIO, error) {
+	err := t.ioManager.Touch()
+	if err != nil {
+		return nil, err
+	}
+
+	return t.ioManager, nil
 }
 
-func (t *PackageTemplate) Prepare(templatePath UpsertableIO) error {
-	err := templatePath.touch()
+func (t *PackageTemplate) Execute(file io.Writer) error {
+	buildPath, err := t.fm.BuildPath()
+	if err != nil {
+		return err
+	}
+	packageFilePath, err := t.fm.PackageFilePath()
 	if err != nil {
 		return err
 	}
 
-	return nil
-}
-
-func (t *PackageTemplate) Execute(file io.Writer) error {
 	args := struct {
 		BuildName           string
 		BuildPath           string
 		ConfigurationPlugin string
 		PackageName         string
 	}{
-		BuildName:           t.buildName,
-		BuildPath:           t.buildPath,
+		BuildName:           t.fm.BuildName(),
+		BuildPath:           buildPath,
 		ConfigurationPlugin: t.configurationPlugin,
-		PackageName:         guessRepoName(t.configurationPlugin),
+		PackageName:         filepath.Base(t.configurationPlugin),
 	}
 	if err := t.body.Execute(file, args); err != nil {
-		return fmt.Errorf("Error while execution of %s file template failed: %+v", t.outPutPath, err)
+		return fmt.Errorf("Error while execution of %s file template failed: %+v", packageFilePath, err)
 	}
-	return nil
-}
-
-func guessRepoName(pluginNamespace string) string {
-	return filepath.Base(pluginNamespace)
-}
-
-type UpsertableIO interface {
-	touch() error
-	fmt.Stringer
-}
-
-type UpsertableFile struct {
-	path string
-}
-
-func (u *UpsertableFile) String() string {
-	return u.path
-}
-
-func (u *UpsertableFile) touch() error {
-	folder := filepath.Dir(u.path)
-	err := os.MkdirAll(folder, os.ModePerm)
-	if err != nil {
-		return err
-	}
-
-	handle, err := os.Create(u.path)
-	if err != nil {
-		return err
-	}
-	defer handle.Close()
-
 	return nil
 }

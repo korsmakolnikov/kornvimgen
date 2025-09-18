@@ -23,6 +23,10 @@ func NewFolderManager(basePath string) *FolderManager {
 	}
 }
 
+func (fm *FolderManager) BuildName() string {
+	return fm.buildName
+}
+
 func (fm *FolderManager) WithBuild(buildName string) *FolderManager {
 	fm.buildName = buildName
 	return fm

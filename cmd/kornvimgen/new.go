@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/korsmakolnikov/kornvimgen/pkg/configuration"
+	"github.com/korsmakolnikov/kornvimgen/pkg/folder_manager"
 	"github.com/korsmakolnikov/kornvimgen/pkg/templates"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -28,27 +29,39 @@ func init() {
 func executeNew(_ *cobra.Command, args []string) {
 	buildName := guessBuildName(args)
 
-	settingPath, err := configuration.DefaultSettingPath()
+	basePath, err := configuration.DefaultSettingPath()
 	if err != nil {
 		fmt.Printf("[error] recovering the default setting path %s", err)
 		os.Exit(1)
 	}
-	basePath := filepath.Join(settingPath, "builds/")
-	buildPath := filepath.Join(basePath, buildName)
+	buildsPath := filepath.Join(basePath, "builds/")
+	buildPath := filepath.Join(buildsPath, buildName)
 
 	if err := config.AddBuild(buildName, buildPath); err != nil {
 		fmt.Printf("[error] updating the configuration build list %s", err)
 		os.Exit(1)
 	}
 
-	initTemplatable := templates.NewInit(basePath, buildName)
+	fmInit := folder_manager.NewFolderManager(basePath)
+	initTemplatable, err := templates.NewInit(fmInit)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+
 	if err := executeTemplatable(initTemplatable); err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
 
-	customPlugin := viper.GetString("custom_plugin")
-	packageLuaTemplatable := templates.NewPackage(basePath, buildName, customPlugin)
+	fmPackage := folder_manager.NewFolderManager(basePath)
+	packageLuaTemplatable, err := templates.NewPackage(fmPackage)
+	packageLuaTemplatable.WithDefaultPlugin(viper.GetString("custom_plugin"))
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+
 	if err := executeTemplatable(packageLuaTemplatable); err != nil {
 		fmt.Println(err)
 		os.Exit(1)
@@ -58,6 +71,7 @@ func executeNew(_ *cobra.Command, args []string) {
 		fmt.Printf("[error] storing the configuration %s", err)
 		os.Exit(1)
 	}
+	fmt.Println("[info] file created at path")
 }
 
 func executeTemplatable(tmpl templates.Templetable) error {
@@ -65,22 +79,14 @@ func executeTemplatable(tmpl templates.Templetable) error {
 	if err != nil {
 		return errors.Join(errors.New("[error] parsing template"), err)
 	}
-
-	if err := tmpl.Prepare(tmpl.ToPath()); err != nil {
+	ioManager, err := tmpl.Prepare()
+	if err != nil {
 		return errors.Join(errors.New("[error], preparing template"), err)
 	}
 
-	outputPath := tmpl.ToPath().String()
-	file, err := os.OpenFile(outputPath, os.O_RDWR, 0644)
-	if err != nil {
-		return errors.Join(errors.New("[error] opening output file"), err)
-	}
-	defer file.Close()
-
-	if err := tmpl.Execute(file); err != nil {
+	if err := tmpl.Execute(ioManager); err != nil {
 		return errors.Join(errors.New("[error] executing template"), err)
 	}
 
-	fmt.Println("[info] file created at path", outputPath)
 	return nil
 }
