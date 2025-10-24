@@ -1,6 +1,7 @@
 package path
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -105,4 +106,66 @@ func equatePath(original, new *SmartPath) bool {
 	return original.base == new.base &&
 		original.folder == new.folder &&
 		original.file == new.file
+}
+
+func FuzzPath_builder_and_constructors_fuzzed(f *testing.F) {
+	f.Add("/")
+	f.Add("/tmp/test.txt")
+	f.Add("/home/user/projects/foo")
+	f.Add("/etc/passwd")
+
+	f.Fuzz(func(t *testing.T, input string) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("panic fuzzing path.SmartPath: %v\n", r)
+			}
+		}()
+		_, _ = NewFromFilePath(input)
+		_, _ = NewFromDirPath(input)
+
+		builder := NewPathBuilder()
+
+		_, err := builder.FromDir(input).WithSubFolder(input).WithFile(input).Build()
+		if err != nil {
+			t.Fatalf("fuzz found something %v", err)
+		}
+	})
+}
+
+func FuzzPath_unmarshaling(f *testing.F) {
+	f.Add("dir", "/")
+	f.Add("file", "/tmp/test.txt")
+	f.Add("dir", "/home/user/projects/foo")
+	f.Add("file", "/etc/passwd")
+
+	f.Fuzz(func(t *testing.T, kind, path string) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("panic fuzzing path.SmartPath: %v\n", r)
+			}
+		}()
+
+		yml := fmt.Sprintf("kind: %s\npath: %s\n", kind, path)
+
+		var node yaml.Node
+		if err := yaml.Unmarshal([]byte(yml), &node); err != nil {
+			return
+		}
+
+		out := &SmartPath{}
+
+		err := out.UnmarshalYAML(&node)
+		if err != nil {
+			if filepath.IsAbs(path) {
+				t.Logf("expected error for abs=%v: %v", filepath.IsAbs(path), err)
+			}
+			return
+		}
+
+		// Se non fallisce, il path deve essere coerente
+		if out.Base() == "" && out.Folder() == "" {
+			t.Errorf("unmarshal produced empty SmartPath for YAML:\n%s", yml)
+		}
+
+	})
 }
