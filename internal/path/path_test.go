@@ -2,13 +2,10 @@ package path
 
 import (
 	"path/filepath"
-	"reflect"
 	"testing"
 
-	"github.com/leanovate/gopter"
-	"github.com/leanovate/gopter/gen"
-	"github.com/leanovate/gopter/prop"
 	"gopkg.in/yaml.v3"
+	"pgregory.net/rapid"
 )
 
 func TestPath_new_from_path_fail_if_relative(t *testing.T) {
@@ -61,54 +58,51 @@ func TestPath_new_from_dir_path_handle_a_folder_path(t *testing.T) {
 }
 
 func TestConfiguration_can_be_serialized_and_unserialized(t *testing.T) {
-	parameters := gopter.DefaultTestParameters()
-	parameters.MinSuccessfulTests = 100
-	props := gopter.NewProperties(parameters)
-
-	filepathElemGen := gen.Identifier()
-	filePathGen := gen.SliceOfN(3, filepathElemGen).Map(func(parts []string) string {
-		return filepath.Join("/", filepath.Join(parts...))
-	})
-
-	pathGen := gopter.CombineGens(
-		filePathGen, gen.Identifier(), gen.Identifier(),
-	).Map(func(vals []any) *SmartPath {
-		return &SmartPath{
-			base:   vals[0].(string),
-			folder: vals[1].(string),
-			file:   vals[2].(string),
+	rapid.Check(t, func(t *rapid.T) {
+		genAbsPath := func() string {
+			parts := rapid.SliceOfN(rapid.StringMatching(`[a-zA-Z0-9_-]+`), 3, 3).Draw(t, "parts")
+			return "/" + filepath.Join(parts...)
 		}
+		genIdentifier := func() string { return rapid.StringMatching(`[a-zA-Z0-9_-]+`).Draw(t, "file") }
+
+		base := genAbsPath()
+		folder := genIdentifier()
+		file := genIdentifier()
+
+		p := &SmartPath{
+			base:   base,
+			folder: folder,
+			file:   file,
+		}
+
+		marshaled, err := p.MarshalYAML()
+		if err != nil {
+			t.Fatalf("marshal error %v", err)
+		}
+
+		yml, err := yaml.Marshal(marshaled)
+		if err != nil {
+			t.Fatalf("yaml marshal error %v", err)
+		}
+
+		node := &yaml.Node{}
+		if err := yaml.Unmarshal(yml, node); err != nil {
+			t.Fatalf("yaml binary unmarshal error %v", err)
+		}
+
+		res := &SmartPath{}
+		if err := res.UnmarshalYAML(node); err != nil {
+			t.Fatalf("unmarshal error %v", err)
+		}
+		if !equatePath(p, res) {
+			t.Fatalf("roundtrip mismatch\noriginal: %+v\nunmarshaled: %+v", p, res)
+		}
+
 	})
+}
 
-	props.Property("configuration serialization/deserialization", prop.ForAll(
-		func(p *SmartPath) bool {
-			marshaled, err := p.MarshalYAML()
-			if err != nil {
-				t.Logf("marshal error: %+v", err)
-				return false
-			}
-			yml, err := yaml.Marshal(marshaled)
-			if err != nil {
-				t.Logf("yaml marshal error: %+v", err)
-				return false
-			}
-
-			node := &yaml.Node{}
-			if err = yaml.Unmarshal(yml, node); err != nil {
-				t.Logf("yaml binary unmarshal error: %+v", err)
-				return false
-			}
-
-			out := &SmartPath{}
-			if err = out.UnmarshalYAML(node); err != nil {
-				t.Logf("unmarshal error: %+v", err)
-				return false
-			}
-
-			return reflect.DeepEqual(*out, *p)
-		},
-		pathGen,
-	))
-
-	props.TestingRun(t)
+func equatePath(original, new *SmartPath) bool {
+	return original.base == new.base &&
+		original.folder == new.folder &&
+		original.file == new.file
 }
