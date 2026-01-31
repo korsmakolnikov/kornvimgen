@@ -5,7 +5,9 @@ import (
 	"log"
 	"os"
 
-	"github.com/korsmakolnikov/kornvimgen/pkg/configuration"
+	"github.com/korsmakolnikov/kornvimgen/internal/configuration"
+	"github.com/korsmakolnikov/kornvimgen/internal/path"
+	"github.com/korsmakolnikov/kornvimgen/internal/smartio"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -13,7 +15,7 @@ import (
 var (
 	settingFilePath           string
 	customConfigurationPlugin string
-	config                    configuration.Config
+	config                    configuration.PersistentConfig
 )
 
 const defaultCustomPlugin = "korsmakolnikov/kornvim_configurator"
@@ -36,7 +38,7 @@ func Execute() error {
 }
 
 func init() {
-	defaultSettingFilePath, err := configuration.DefaultSettingFilePath()
+	defaultIoManager, err := configuration.NewDefaultConfigFileIoManager()
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
@@ -47,8 +49,8 @@ func init() {
 		StringVar(
 			&settingFilePath,
 			"setting",
-			defaultSettingFilePath,
-			fmt.Sprintf("setting file (default is %s)", defaultSettingFilePath),
+			defaultIoManager.String(),
+			fmt.Sprintf("setting file (default is %s)", defaultIoManager),
 		)
 	rootCmd.PersistentFlags().
 		StringVar(
@@ -62,9 +64,34 @@ func init() {
 }
 
 func initConfig() {
-	configuration.UpsertConfigurationFile()
+	settingFilePath := viper.GetString("setting")
+	smartPath, err := path.NewFromFilePath(settingFilePath)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+
+	smartIO := smartio.NewIoManager(smartPath, smartio.NewDisc())
+	viper.SetConfigFile(smartIO.String())
+	viper.AddConfigPath(smartIO.ComputeFolder())
+	defaultCfg := configuration.NewPersistentConfig(configuration.Default(), smartIO)
+	if !defaultCfg.IsExisting() {
+		err = defaultCfg.InitConfigurationFile()
+		if err != nil {
+			fmt.Println(fmt.Errorf("[error] failing creating the configuration file %v", err))
+			os.Exit(1)
+		}
+
+		err = defaultCfg.Store()
+		if err != nil {
+			fmt.Println(fmt.Errorf("[error] configuration storing fails %v", err))
+			os.Exit(1)
+		}
+	}
+
 	if err := config.Load(); err != nil {
-		log.Fatalln(err)
+		fmt.Println(err)
+		os.Exit(1)
 	}
 }
 

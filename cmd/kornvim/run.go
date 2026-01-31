@@ -23,6 +23,7 @@ var runCmd = &cobra.Command{
 	},
 }
 
+// TODO use resultHandler
 func executeRun(_ *cobra.Command, args []string) {
 	nvimPath, err := exec.LookPath("nvim")
 	if err != nil {
@@ -35,7 +36,7 @@ func executeRun(_ *cobra.Command, args []string) {
 			fmt.Printf("[error] %s", err)
 			os.Exit(1)
 		}
-		nvimArgs := buildNeovimArguments(currentPath)
+		nvimArgs := buildNeovimArguments(currentPath.String())
 		run(nvimArgs, nvimPath)
 		return
 	}
@@ -56,17 +57,18 @@ func executeRun(_ *cobra.Command, args []string) {
 	}
 
 	path := currentPath
-	if buildPath != "" {
+	if "" != buildPath.String() {
 		path = buildPath
 	}
 
 	extraArgs := argsToForward(args, !buildNotFound)
-	nvimArgs := buildNeovimArguments(path)
+	nvimArgs := buildNeovimArguments(path.String())
 	nvimArgs = append(nvimArgs, extraArgs...)
 
 	run(nvimArgs, nvimPath)
 }
 
+// TODO Abstract to test the command
 func run(args []string, nvimPath string) {
 	env := os.Environ()
 	if err := syscall.Exec(nvimPath, args, env); err != nil {

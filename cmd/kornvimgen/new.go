@@ -1,14 +1,14 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
-	"github.com/korsmakolnikov/kornvimgen/pkg/configuration"
-	"github.com/korsmakolnikov/kornvimgen/pkg/folder_manager"
-	"github.com/korsmakolnikov/kornvimgen/pkg/templates"
+	"github.com/korsmakolnikov/kornvimgen/internal"
+	"github.com/korsmakolnikov/kornvimgen/internal/configuration"
+	"github.com/korsmakolnikov/kornvimgen/internal/path"
+	"github.com/korsmakolnikov/kornvimgen/internal/smartio"
+	"github.com/korsmakolnikov/kornvimgen/internal/templates"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -18,7 +18,8 @@ var newCmd = &cobra.Command{
 	Short: "generates a basic nvim configuration in a custom directory, installing lazy and a plugin of your choice with your custom configuration",
 	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		executeNew(cmd, args)
+		// TODO init the configuration
+		executeNew(cmd, args, &config, &internal.CaseHandler{})
 	},
 }
 
@@ -26,66 +27,80 @@ func init() {
 	rootCmd.AddCommand(newCmd)
 }
 
-func executeNew(_ *cobra.Command, args []string) {
+func executeNew(_ *cobra.Command, args []string, cfg configuration.Configuration, resultHandler internal.ResultManager) {
 	buildName := guessBuildName(args)
 
-	basePath, err := configuration.DefaultSettingPath()
+	// TODO use configuration internal ioManager that points to viper configuration path
+	ioManager, err := configuration.NewDefaultConfigFileIoManager()
 	if err != nil {
-		fmt.Printf("[error] recovering the default setting path %s", err)
-		os.Exit(1)
-	}
-	buildsPath := filepath.Join(basePath, "builds/")
-	buildPath := filepath.Join(buildsPath, buildName)
-
-	if err := config.AddBuild(buildName, buildPath); err != nil {
-		fmt.Printf("[error] updating the configuration build list %s", err)
-		os.Exit(1)
+		resultHandler.HandleError("recovering the default setting path %v", err)
 	}
 
-	fmInit := folder_manager.NewFolderManager(basePath)
-	initTemplatable, err := templates.NewInit(fmInit)
+	buildPath, err := path.NewPathBuilder().FromDir(filepath.Join(ioManager.ComputeFolder(), "builds")).WithSubFolder(buildName).Build()
+	build := configuration.Build{
+		Name: buildName,
+		Path: buildPath,
+	}
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		resultHandler.HandleError("building the target path of the build %v", err)
 	}
 
-	if err := executeTemplatable(initTemplatable); err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+	if err := cfg.AddBuild(build); err != nil {
+		resultHandler.HandleError("updating the configuration build list %v", err)
 	}
 
-	fmPackage := folder_manager.NewFolderManager(basePath)
-	packageLuaTemplatable, err := templates.NewPackage(fmPackage)
-	packageLuaTemplatable.WithDefaultPlugin(viper.GetString("custom_plugin"))
+	initTemplatable, err := templates.NewInit(map[string]string{
+		templates.BUILD_NAME_KEY: buildName,
+	})
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		resultHandler.HandleError("template initialization", err)
 	}
 
-	if err := executeTemplatable(packageLuaTemplatable); err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+	initPath, err := path.NewPathBuilder().FromDir(buildPath.String()).WithFile("init.lua").Build()
+	if err != nil {
+		resultHandler.HandleError("error computing init file path %v", err)
 	}
 
-	if err := config.Store(); err != nil {
-		fmt.Printf("[error] storing the configuration %s", err)
-		os.Exit(1)
+	if err := executeTemplatable(initTemplatable, smartio.NewIoManager(initPath, smartio.NewDisc())); err != nil {
+		resultHandler.HandleError("template execution", err)
 	}
-	fmt.Println("[info] file created at path")
+
+	configurationPlugin := viper.GetString("custom_plugin")
+	packageLuaTemplatable, err := templates.NewPackage(map[string]string{
+		templates.BUILD_NAME_KEY:           buildName,
+		templates.CONFIGURATION_PLUGIN_KEY: configurationPlugin,
+	})
+	if err != nil {
+		resultHandler.HandleError("packages file template initialization", err)
+	}
+
+	packagesPath, err := path.NewPathBuilder().FromDir(buildPath.String()).WithSubFolder("lua").WithFile("packages.lua").Build()
+	if err != nil {
+		resultHandler.HandleError("error computing init file path %v", err)
+	}
+
+	if err := executeTemplatable(packageLuaTemplatable, smartio.NewIoManager(packagesPath, smartio.NewDisc())); err != nil {
+		resultHandler.HandleError("template execution", err)
+	}
+
+	if err := cfg.Store(); err != nil {
+		resultHandler.HandleError("storing configuration", err)
+	}
+	resultHandler.HandleSuccess(fmt.Sprintf("build created at path %s", build.Path))
 }
 
-func executeTemplatable(tmpl templates.Templetable) error {
+func executeTemplatable(tmpl templates.Templetable, ioManager smartio.SmartIO) error {
 	err := tmpl.Parse()
 	if err != nil {
-		return errors.Join(errors.New("[error] parsing template"), err)
+		return fmt.Errorf("parsing template: %v", err)
 	}
-	ioManager, err := tmpl.Prepare()
+	err = tmpl.Prepare(ioManager)
 	if err != nil {
-		return errors.Join(errors.New("[error], preparing template"), err)
+		return fmt.Errorf("preparing template in %s: %v", ioManager, err)
 	}
 
 	if err := tmpl.Execute(ioManager); err != nil {
-		return errors.Join(errors.New("[error] executing template"), err)
+		return fmt.Errorf("executing template in %s: %v", ioManager, err)
 	}
 
 	return nil

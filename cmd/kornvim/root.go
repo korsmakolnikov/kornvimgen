@@ -2,17 +2,18 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 
-	"github.com/korsmakolnikov/kornvimgen/pkg/configuration"
+	"github.com/korsmakolnikov/kornvimgen/internal/configuration"
+	"github.com/korsmakolnikov/kornvimgen/internal/path"
+	"github.com/korsmakolnikov/kornvimgen/internal/smartio"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var settingFilePath string
 
-var config configuration.Config
+var config configuration.PersistentConfig
 
 var rootCmd = &cobra.Command{
 	Use:   "kornvim",
@@ -26,14 +27,14 @@ try or run different instances of Neovim pointing to different configurations.
 
 func Execute() error {
 	if err := rootCmd.Execute(); err != nil {
-		log.Fatalln(err)
+		fmt.Println(err)
 		return err
 	}
 	return nil
 }
 
 func init() {
-	defaultSettingFilePath, err := configuration.DefaultSettingFilePath()
+	defaultSettingFilePath, err := configuration.NewDefaultConfigFileIoManager()
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
@@ -41,13 +42,49 @@ func init() {
 
 	cobra.OnInitialize(initConfig)
 	rootCmd.PersistentFlags().
-		StringVar(&settingFilePath, "setting", defaultSettingFilePath, fmt.Sprintf("setting file (default is %s)", defaultSettingFilePath))
+		StringVar(
+			&settingFilePath,
+			"setting",
+			defaultSettingFilePath.String(),
+			fmt.Sprintf("setting file (default is %s)", defaultSettingFilePath),
+		)
 	viper.BindPFlag("setting", rootCmd.PersistentFlags().Lookup("setting"))
 }
 
+// TODO turn this into a configuration behavior that returns the correct configuration (existing one or a new one) and use it to instantiate the spies in the tests
 func initConfig() {
-	configuration.UpsertConfigurationFile()
+	settingFilePath := viper.GetString("setting")
+	smartPath, err := path.NewFromFilePath(settingFilePath)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+
+	smartIO := smartio.NewIoManager(smartPath, smartio.NewDisc())
+
+	// TODO abstract viper interactions
+	// TODO these next two are likely already executed bu defaultCfg.Store()
+	viper.SetConfigFile(smartIO.String())
+	viper.AddConfigPath(smartIO.ComputeFolder())
+
+	defaultCfg := configuration.NewPersistentConfig(configuration.Default(), smartIO)
+	if !defaultCfg.IsExisting() {
+		err = defaultCfg.InitConfigurationFile()
+		if err != nil {
+			fmt.Println(fmt.Errorf("[error] failing creating the configuration file %v", err))
+			os.Exit(1)
+		}
+
+		err = defaultCfg.Store()
+		if err != nil {
+			fmt.Println(fmt.Errorf("[error] configuration storing fails %v", err))
+			os.Exit(1)
+		}
+	}
+
+	// TODO to remove the global configuration (not really needed) let's put this before instantiating the execution function as a new variable
 	if err := config.Load(); err != nil {
-		log.Fatalln(err)
+		fmt.Println(err)
+		os.Exit(1)
 	}
 }

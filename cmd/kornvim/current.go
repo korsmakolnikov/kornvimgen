@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/korsmakolnikov/kornvimgen/pkg/configuration"
+	"github.com/korsmakolnikov/kornvimgen/internal/configuration"
 	"github.com/spf13/cobra"
 )
 
@@ -21,6 +21,7 @@ var currentCmd = &cobra.Command{
 	},
 }
 
+// TODO Use resultHandler
 func executeCurrent(_ *cobra.Command, args []string) {
 	targetBuildName := args[0]
 	if !anyBuildName(targetBuildName, &config) {
@@ -33,7 +34,8 @@ func executeCurrent(_ *cobra.Command, args []string) {
 	fmt.Printf("[info] configuration set to '%s'", args[0])
 }
 
-func anyBuildName(targetBuildName string, config *configuration.Config) (res bool) {
+// TODO move into configuration
+func anyBuildName(targetBuildName string, config *configuration.PersistentConfig) (res bool) {
 	for buildName := range config.Builds {
 		if buildName == targetBuildName {
 			res = true
